@@ -43,6 +43,22 @@ spec:
     - path:
         type: PathPrefix
         value: /route-2
+  - name: rule3
+    backendRefs:
+    - name: test
+      port: 80
+    matches:
+    - path:
+        type: PathPrefix
+        value: /route-3
+  - name: rule4
+    backendRefs:
+    - name: test
+      port: 80
+    matches:
+    - path:
+        type: PathPrefix
+        value: /route-4
 ---
 apiVersion: gateway.kgateway.dev/v1alpha1
 kind: TrafficPolicy
@@ -98,6 +114,36 @@ spec:
   oauth2:
     extensionRef:
       name: oauth-route-2
+---
+# Sources both client ID and client secret from a Secret using custom (non-default) data keys.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: route-attachment-3
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: test
+      sectionName: rule3
+  oauth2:
+    extensionRef:
+      name: oauth-secret-sourced
+---
+# Sources both credentials from a Secret in another namespace (via ReferenceGrant).
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: TrafficPolicy
+metadata:
+  name: route-attachment-4
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: test
+      sectionName: rule4
+  oauth2:
+    extensionRef:
+      name: oauth-secret-sourced-xns
 # TODO: uncomment this when disable is supported
 # ---
 # apiVersion: gateway.kgateway.dev/v1alpha1
@@ -231,6 +277,51 @@ spec:
           - test.com
 ---
 apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayExtension
+metadata:
+  name: oauth-secret-sourced
+spec:
+  oauth2:
+    backendRef:
+      kind: Backend
+      group: gateway.kgateway.dev
+      name: oauth-provider-1
+    tokenEndpoint: https://provider-1.com/token
+    authorizationEndpoint: https://provider-1.com/auth
+    credentials:
+      # clientID sourced from a Secret using a custom data key
+      clientIDRef:
+        name: oauth-creds-custom
+        key: clientID
+      # clientSecret sourced from the same Secret using a custom data key
+      clientSecretRef:
+        name: oauth-creds-custom
+        key: clientSecret
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: GatewayExtension
+metadata:
+  name: oauth-secret-sourced-xns
+spec:
+  oauth2:
+    backendRef:
+      kind: Backend
+      group: gateway.kgateway.dev
+      name: oauth-provider-1
+    tokenEndpoint: https://provider-1.com/token
+    authorizationEndpoint: https://provider-1.com/auth
+    credentials:
+      # both credentials sourced from a Secret in another namespace (custom keys)
+      clientIDRef:
+        name: oauth-creds-remote
+        namespace: other
+        key: clientID
+      clientSecretRef:
+        name: oauth-creds-remote
+        namespace: other
+        key: clientSecret
+---
+apiVersion: gateway.kgateway.dev/v1alpha1
 kind: Backend
 metadata:
   name: oauth-provider-1
@@ -258,6 +349,40 @@ metadata:
   name: oauth-client-secret
 data:
   client-secret: Y2xpZW50LXNlY3JldA==
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  # holds both client ID and client secret under custom (non-default) data keys
+  name: oauth-creds-custom
+data:
+  clientID: Y3VzdG9tLWNsaWVudC1pZA==
+  clientSecret: Y3VzdG9tLWNsaWVudC1zZWNyZXQ=
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  # same as oauth-creds-custom but in another namespace, referenced via ReferenceGrant
+  name: oauth-creds-remote
+  namespace: other
+data:
+  clientID: cmVtb3RlLWNsaWVudC1pZA==
+  clientSecret: cmVtb3RlLWNsaWVudC1zZWNyZXQ=
+---
+# Allows GatewayExtensions in default to reference Secrets in the 'other' namespace
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: allow-gwext-to-oauth-creds
+  namespace: other
+spec:
+  from:
+  - group: gateway.kgateway.dev
+    kind: GatewayExtension
+    namespace: default
+  to:
+  - group: ""
+    kind: Secret
 ---
 apiVersion: v1
 kind: Secret
